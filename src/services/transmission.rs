@@ -179,6 +179,7 @@ mod tests {
             error_message: None,
             file_id: Some(42),
             userfile_exists: true,
+            seconds_seeding: None,
         }
     }
 

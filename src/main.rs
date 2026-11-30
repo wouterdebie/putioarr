@@ -93,6 +93,16 @@ pub struct Config {
     /// the local files; put.io transfers/files are still cleaned up as usual.
     #[serde(default)]
     keep_downloads: bool,
+    /// How many minutes put.io may seed a transfer putioarr added, once the
+    /// *arr imported it. After that putioarr cancels the transfer on put.io,
+    /// which stops the seeding and frees the space (#59). put.io has no seeding
+    /// limit of its own, so a torrent nobody downloads can otherwise seed for
+    /// days (private ones for 15). 0 stops right after the import. It applies
+    /// to private torrents too, so on a private tracker it has to be at least
+    /// the tracker's minimum seeding time. Not set (default): seed for as long
+    /// as put.io does.
+    #[serde(default)]
+    max_seeding_minutes: Option<u64>,
     /// When true, also download archives (put.io type ARCHIVE: RAR parts, zip,
     /// 7z) and leave them to an external extractor such as Unpackerr. An
     /// archive then counts as imported once it's gone from disk (extractor

@@ -326,34 +326,136 @@ async fn watch_for_import(
     Ok(())
 }
 
-async fn watch_seeding(app_data: Data<AppData>, transfer: Transfer) -> Result<()> {
+/// Waits for put.io to stop seeding an imported transfer, then removes the
+/// transfer and deletes its files on put.io. With `max_seeding_minutes` set,
+/// it stops the seeding itself once a transfer putioarr added has seeded that
+/// long (#59).
+async fn watch_seeding(app_data: Data<AppData>, transfer: Transfer) {
     info!("{}: watching seeding", transfer);
+    let api_key = &app_data.config.putio.api_key;
+    let added_by_putioarr = match &transfer.hash {
+        Some(hash) => app_data.state.get_transfer(hash).await.is_some(),
+        None => false,
+    };
+    let limit = seeding_limit(app_data.config.max_seeding_minutes, added_by_putioarr);
+    let started = Instant::now();
+    let mut cancelled = false;
+    let mut failures: u32 = 0;
     loop {
-        let putio_transfer =
-            putio::get_transfer(&app_data.config.putio.api_key, transfer.transfer_id)
-                .await?
-                .transfer;
-        if putio_transfer.status != "SEEDING" {
-            info!("{}: stopped seeding", transfer);
-            putio::remove_transfer(&app_data.config.putio.api_key, transfer.transfer_id).await?;
-            info!("{}: removed from put.io", transfer);
-            match putio::delete_file(&app_data.config.putio.api_key, transfer.file_id.unwrap())
-                .await
-            {
-                Ok(_) => {
-                    info!("{}: deleted remote files", transfer);
+        if app_data.state.is_removed(transfer.hash_key()).await {
+            info!("{}: removed by the *arr, stopped watching seeding", transfer);
+            return;
+        }
+        match putio::get_transfer(api_key, transfer.transfer_id).await {
+            Ok(response) => {
+                failures = 0;
+                let putio_transfer = response.transfer;
+                if putio_transfer.status != "SEEDING" {
+                    info!("{}: stopped seeding", transfer);
+                    if remove_from_putio(&app_data, &transfer).await {
+                        break;
+                    }
+                } else if let (Some(limit), false) = (limit, cancelled) {
+                    let seeded = seeded_for(putio_transfer.seconds_seeding, started.elapsed());
+                    if seeded >= limit {
+                        match putio::cancel_transfer(api_key, transfer.transfer_id).await {
+                            Ok(()) => {
+                                info!(
+                                    "{}: seeded for {}, stopping the seeding on put.io \
+                                     (max_seeding_minutes)",
+                                    transfer,
+                                    format_seeding_time(seeded)
+                                );
+                                cancelled = true;
+                            }
+                            Err(e) => warn!(
+                                "{}: couldn't stop the seeding on put.io, trying again: {}",
+                                transfer, e
+                            ),
+                        }
+                    }
                 }
-                Err(_) => {
-                    warn!("{}: unable to delete remote files", transfer);
+            }
+            // A put.io hiccup used to end this watch for good, which left the
+            // transfer and its files on put.io until putioarr restarted. Only
+            // stop once put.io's list shows the transfer is gone, such as after
+            // a cancel or "clear completed" on put.io.
+            Err(e) => match putio::list_transfers(api_key).await {
+                Ok(list) if !list.transfers.iter().any(|t| t.id == transfer.transfer_id) => {
+                    info!("{}: no longer on put.io", transfer);
+                    delete_putio_files(&app_data, &transfer).await;
+                    break;
                 }
-            };
-            break;
+                _ => {
+                    failures += 1;
+                    // Every 30th failure: about every 5 minutes at the default
+                    // polling interval, so an outage doesn't flood the log.
+                    if failures % 30 == 1 {
+                        warn!(
+                            "{}: couldn't check the seeding on put.io, trying again: {}",
+                            transfer, e
+                        );
+                    }
+                }
+            },
         }
         sleep(Duration::from_secs(app_data.config.polling_interval)).await;
     }
 
     info!("{}: done seeding", transfer);
-    Ok(())
+}
+
+/// Removes a transfer that stopped seeding and deletes its files on put.io.
+/// Returns false if the transfer couldn't be removed, to try again later.
+async fn remove_from_putio(app_data: &Data<AppData>, transfer: &Transfer) -> bool {
+    if let Err(e) = putio::remove_transfer(&app_data.config.putio.api_key, transfer.transfer_id).await
+    {
+        warn!("{}: couldn't remove the transfer from put.io, trying again: {}", transfer, e);
+        return false;
+    }
+    info!("{}: removed from put.io", transfer);
+    delete_putio_files(app_data, transfer).await;
+    true
+}
+
+async fn delete_putio_files(app_data: &Data<AppData>, transfer: &Transfer) {
+    let Some(file_id) = transfer.file_id else {
+        warn!("{}: no put.io file to delete", transfer);
+        return;
+    };
+    match putio::delete_file(&app_data.config.putio.api_key, file_id).await {
+        Ok(_) => info!("{}: deleted remote files", transfer),
+        Err(e) => warn!("{}: unable to delete remote files: {}", transfer, e),
+    }
+}
+
+/// How long put.io may seed a transfer before putioarr stops it, or None to
+/// leave it to put.io (#59). Only transfers putioarr added get a limit, so one
+/// added on put.io by hand keeps seeding, even with `download_unmanaged` on.
+fn seeding_limit(max_seeding_minutes: Option<u64>, added_by_putioarr: bool) -> Option<Duration> {
+    if !added_by_putioarr {
+        return None;
+    }
+    max_seeding_minutes.map(|m| Duration::from_secs(m.saturating_mul(60)))
+}
+
+/// How long put.io has seeded a transfer: put.io's own count, which survives a
+/// restart of putioarr, or else how long putioarr has been watching it.
+fn seeded_for(seconds_seeding: Option<i64>, watched: Duration) -> Duration {
+    match seconds_seeding {
+        Some(s) => Duration::from_secs(s.max(0) as u64),
+        None => watched,
+    }
+}
+
+fn format_seeding_time(d: Duration) -> String {
+    let plural = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    let minutes = d.as_secs() / 60;
+    match minutes {
+        m if m < 60 => plural(m, "minute"),
+        m if m < 48 * 60 => plural(m / 60, "hour"),
+        m => plural(m / (24 * 60), "day"),
+    }
 }
 
 #[cfg(test)]
@@ -365,6 +467,33 @@ mod tests {
         let minutes: Vec<u64> = (0..7).map(|r| retry_delay(r).as_secs() / 60).collect();
         assert_eq!(minutes, [1, 2, 4, 8, 16, 30, 30]);
         assert_eq!(retry_delay(u32::MAX), Duration::from_secs(30 * 60));
+    }
+
+    #[test]
+    fn only_transfers_putioarr_added_get_a_seeding_limit() {
+        assert_eq!(seeding_limit(None, true), None);
+        assert_eq!(seeding_limit(Some(90), false), None);
+        assert_eq!(seeding_limit(Some(0), true), Some(Duration::ZERO));
+        assert_eq!(seeding_limit(Some(90), true), Some(Duration::from_secs(90 * 60)));
+        assert_eq!(seeding_limit(Some(u64::MAX), true), Some(Duration::from_secs(u64::MAX)));
+    }
+
+    #[test]
+    fn seeding_time_is_put_ios_count_or_how_long_putioarr_watched() {
+        let watched = Duration::from_secs(30);
+        assert_eq!(seeded_for(Some(5400), watched), Duration::from_secs(5400));
+        assert_eq!(seeded_for(None, watched), watched);
+        assert_eq!(seeded_for(Some(-1), watched), Duration::ZERO);
+    }
+
+    #[test]
+    fn seeding_time_reads_naturally() {
+        let mins = |m: u64| format_seeding_time(Duration::from_secs(m * 60));
+        assert_eq!(mins(0), "0 minutes");
+        assert_eq!(mins(1), "1 minute");
+        assert_eq!(mins(90), "1 hour");
+        assert_eq!(mins(47 * 60), "47 hours");
+        assert_eq!(mins(15 * 24 * 60), "15 days");
     }
 
     #[test]

@@ -32,6 +32,8 @@ pub struct PutIOTransfer {
     pub error_message: Option<String>,
     pub file_id: Option<i64>,
     pub userfile_exists: bool,
+    /// How long put.io has been seeding this transfer.
+    pub seconds_seeding: Option<i64>,
 }
 
 impl PutIOTransfer {
@@ -121,6 +123,30 @@ pub async fn remove_transfer(api_token: &str, transfer_id: u64) -> Result<()> {
     if !response.status().is_success() {
         bail!(
             "Error removing put.io transfer id:{}: {}",
+            transfer_id,
+            response.status()
+        );
+    }
+
+    Ok(())
+}
+
+/// Cancels a transfer. On a seeding transfer this stops the seeding and keeps
+/// the files, as Transfers > Cancel does on put.io (#59).
+pub async fn cancel_transfer(api_token: &str, transfer_id: u64) -> Result<()> {
+    let client = http_client();
+    let form = multipart::Form::new().text("transfer_ids", transfer_id.to_string());
+    let response = client
+        .post("https://api.put.io/v2/transfers/cancel")
+        .timeout(Duration::from_secs(10))
+        .multipart(form)
+        .header("authorization", format!("Bearer {}", api_token))
+        .send()
+        .await?;
+
+    if !response.status().is_success() {
+        bail!(
+            "Error cancelling put.io transfer id:{}: {}",
             transfer_id,
             response.status()
         );
@@ -346,4 +372,26 @@ pub async fn set_config_value<T: Serialize>(api_token: &str, key: &str, value: &
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transfer_reads_its_seeding_time_when_put_io_sends_it() {
+        let seeding: PutIOTransfer = serde_json::from_str(
+            r#"{"id": 1, "status": "SEEDING", "userfile_exists": true,
+                "seconds_seeding": 5400}"#,
+        )
+        .unwrap();
+        assert_eq!(seeding.seconds_seeding, Some(5400));
+
+        let without: PutIOTransfer = serde_json::from_str(
+            r#"{"id": 1, "status": "SEEDING", "userfile_exists": true,
+                "seconds_seeding": null}"#,
+        )
+        .unwrap();
+        assert_eq!(without.seconds_seeding, None);
+    }
 }

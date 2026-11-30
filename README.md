@@ -96,6 +96,8 @@ At startup, putioarr asks the \*arr which transfers on put.io it already importe
 
 If a download fails, putioarr tries it again after a minute, then after 2, 4, 8 and so on, up to every 30 minutes, for as long as the transfer is on put.io. Files that are already downloaded are skipped.
 
+Once the \*arr has imported a transfer, putioarr waits for put.io to stop seeding it, then removes the transfer and deletes its files on put.io. put.io has no seeding limit you can set, and seeds private torrents for 15 days, so on a small plan seeding transfers can fill the space and block new ones. See *Seeding on put.io* below.
+
 Removing a download in the \*arr ("Remove from Download Client") removes the put.io transfer and its files. Unless `keep_downloads` is on, it also deletes the local copy in `download_directory`, as Transmission does. Use this to clean up a download that was only partly imported.
 
 ## Configuration
@@ -143,6 +145,11 @@ download_workers = 4
 # true to keep them in download_directory instead (put.io transfers/files are
 # still cleaned up).
 keep_downloads = false
+
+# Optional. How many minutes put.io may seed a transfer putioarr added, once the
+# *arr has imported it. See "Seeding on put.io" below. Not set (default): seed
+# for as long as put.io does.
+# max_seeding_minutes = 4320
 
 # Optional, default false. When true, archives (put.io type ARCHIVE: RAR parts,
 # zip, 7z) are downloaded too, for an extractor such as Unpackerr pointed at
@@ -197,6 +204,18 @@ once the archive is gone from disk.
 Only enable this if you run an extractor pointed at the same download
 directory; otherwise the archives sit there until `import_timeout_secs` is
 reached.
+
+### Seeding on put.io
+
+Set `max_seeding_minutes` to stop seeding on put.io after that many minutes,
+counted by put.io from the moment the download finished. putioarr stops it only
+after the \*arr has imported the transfer, and only for transfers putioarr
+added, never ones you added on put.io yourself. It then removes the transfer
+and deletes its files, which frees the space for the next transfer.
+
+- `0` stops right after the import.
+- On a private tracker, use at least the tracker's minimum seeding time (often
+  72 hours, `4320`). Stopping earlier counts as a hit-and-run.
 
 ### Category-based Download Directories
 

@@ -49,6 +49,14 @@ download_unmanaged = false
 # transfers/files are still cleaned up as usual).
 keep_downloads = false
 
+# Optional. How many minutes put.io may seed a transfer putioarr added, once the
+# *arr has imported it. putioarr then stops the seeding, removes the transfer and
+# frees its space on put.io. put.io has no seeding limit of its own, and seeds
+# private torrents for 15 days. 0 stops right after the import. On a private
+# tracker, set at least its minimum seeding time, or it counts as a hit-and-run.
+# Not set (default): seed for as long as put.io does.
+# max_seeding_minutes = 4320
+
 # Optional, default false. When true, archives (put.io type ARCHIVE: RAR parts,
 # zip, 7z) are downloaded too, for an extractor such as Unpackerr pointed at
 # download_directory to unpack. Only enable this if you run one.
