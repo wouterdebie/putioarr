@@ -1,16 +1,12 @@
-# 0.6.17
+# 0.6.18
 
-Added
-- max_seeding_minutes: stop seeding on put.io after that many minutes,
-  once the *arr has imported the transfer. Only for transfers putioarr
-  added. put.io has no seeding limit and seeds private torrents for 15
-  days, so on a small plan seeding transfers can fill the space and
-  block new ones. 0 stops right after the import; on a private tracker,
-  use at least its minimum seeding time. Not set (default): unchanged
-  (#59)
+Security
+- serde_json 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
+  RUSTSEC-2026-0659 (#62)
 
-Fixed
-- A put.io error while waiting for a transfer to stop seeding no longer
-  ends the wait for good, which left the transfer and its files on
-  put.io until a restart. putioarr tries again, and cleans up once the
-  transfer stops seeding or is gone from put.io
+Dependencies
+- actix-web 4.22.0, env_logger 0.11.13, jiff 1.1.1 and serde 1.0.230
+  (#62). serde 1.0.229 was yanked
+- pin-project-lite 0.2.19; 0.2.17 was yanked
+- Docker image: runtime base image linuxserver/baseimage-alpine 3.25,
+  was 3.24 (#60)
