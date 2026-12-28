@@ -1,12 +1,4 @@
-# 0.6.18
-
-Security
-- serde_json 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
-  RUSTSEC-2026-0659 (#62)
+# 0.6.19
 
 Dependencies
-- actix-web 4.22.0, env_logger 0.11.13, jiff 1.1.1 and serde 1.0.230
-  (#62). serde 1.0.229 was yanked
-- pin-project-lite 0.2.19; 0.2.17 was yanked
-- Docker image: runtime base image linuxserver/baseimage-alpine 3.25,
-  was 3.24 (#60)
+- actix-web 4.25.0, actix-rt 2.16.1 and tokio 1.55.0 (#64)
